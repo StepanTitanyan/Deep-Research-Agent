@@ -165,7 +165,7 @@ class Retriever:
         with self._lock:
             if self._ce is None:
                 from sentence_transformers import CrossEncoder
-                self._ce = CrossEncoder(self.cfg["reranker_model"], max_length=512)
+                self._ce = CrossEncoder(self.cfg["reranker_model"], max_length=512, device="cpu")
             scores = self._ce.predict(pairs, show_progress_bar=False)
         return sorted(((i, float(s)) for (i, _), s in zip(cands, scores)), key=lambda x: -x[1])
 

@@ -9,3 +9,5 @@ __pycache__/
 .venv/
 report/figures/
 .DS_Store
+
+.venv_new/
