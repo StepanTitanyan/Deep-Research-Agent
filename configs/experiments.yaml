@@ -1,0 +1,75 @@
+# Named experiments = overrides on top of configs/default.yaml.
+# Run one:    dra run --exp agentic_verify
+# Run group:  dra suite --group main
+# Identical configs share the LLM cache, so repeated baselines cost nothing.
+
+experiments:
+
+  # ---------------- Main comparison (report with n_runs: 3) ----------------
+  rag:
+    group: [main, verifier]
+    system: {type: rag, verifier: {enabled: false}}
+  agentic:
+    group: [main, verifier, retriever, budget]
+    system: {type: agentic, verifier: {enabled: false}}
+  agentic_verify:
+    group: [main, verifier]
+    system: {type: agentic, verifier: {enabled: true, action: abstain}}
+
+  # ---------------- Ablation: retriever (rerank off) + reranker on/off ----------------
+  ret_bm25:
+    group: [retriever]
+    retrieval: {retriever: bm25, rerank: false}
+    system: {type: agentic, verifier: {enabled: false}}
+  ret_dense:
+    group: [retriever]
+    retrieval: {retriever: dense, rerank: false}
+    system: {type: agentic, verifier: {enabled: false}}
+  ret_hybrid:
+    group: [retriever]
+    retrieval: {retriever: hybrid, rerank: false}
+    system: {type: agentic, verifier: {enabled: false}}
+  ret_bm25_rerank:
+    group: [retriever]
+    retrieval: {retriever: bm25, rerank: true}
+    system: {type: agentic, verifier: {enabled: false}}
+  # (hybrid + rerank == "agentic" above)
+
+  # ---------------- Ablation: tool-call budget sweep ----------------
+  budget_1:
+    group: [budget]
+    system: {type: agentic, max_tool_calls: 1, verifier: {enabled: false}}
+  budget_2:
+    group: [budget]
+    system: {type: agentic, max_tool_calls: 2, verifier: {enabled: false}}
+  budget_4:
+    group: [budget]
+    system: {type: agentic, max_tool_calls: 4, verifier: {enabled: false}}
+  # budget 8 == "agentic"
+  budget_16:
+    group: [budget]
+    system: {type: agentic, max_tool_calls: 16, max_steps: 22, verifier: {enabled: false}}
+
+  # ---------------- Ablation: verifier on/off and what to do with its verdict ----------------
+  rag_verify:
+    group: [verifier]
+    system: {type: rag, verifier: {enabled: true, action: abstain}}
+  agentic_verify_annotate:
+    group: [verifier]
+    system: {type: agentic, verifier: {enabled: true, action: annotate}}
+  agentic_verify_revise:
+    group: [verifier]
+    system: {type: agentic, verifier: {enabled: true, action: revise}}
+  agentic_verify_per_claim:
+    group: [verifier]
+    system: {type: agentic, verifier: {enabled: true, action: abstain, batch_claims: false}}
+
+  # ---------------- Stretch goals ----------------
+  crossling_hy:            # Armenian questions over English evidence (run `dra translate` first)
+    group: [stretch]
+    data: {question_lang: hy}
+    system: {type: agentic, verifier: {enabled: true, action: abstain}}
+  react_mode:              # JSON-in-text tool calls instead of native function calling
+    group: [stretch]
+    llm: {tool_mode: react}
+    system: {type: agentic, verifier: {enabled: false}}

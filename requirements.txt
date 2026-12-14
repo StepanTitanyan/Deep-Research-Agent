@@ -1,0 +1,19 @@
+# Pinned versions (resolved 2026-12-05, Python 3.13). Install: pip install -r requirements.txt && pip install -e .
+openai==3.65.0
+mcp==2.3.0
+bm25s==0.3.17
+PyStemmer==3.1.0
+numpy==2.5.5
+scikit-learn==1.9.1
+pandas==3.1.2
+matplotlib==3.11.2
+PyYAML==6.0.4
+python-dotenv==1.2.4
+pytest==9.2.0
+# dense retrieval + reranker (pulls torch; on Colab torch is preinstalled)
+sentence-transformers==6.3.0
+transformers==5.26.0
+# demo UI
+gradio==6.33.0
+# only needed if the CMU download mirror is down
+datasets

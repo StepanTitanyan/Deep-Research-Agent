@@ -1,0 +1,7 @@
+# The server imports the project package via DRA_ROOT (see README.md); these are its retrieval deps.
+bm25s==0.3.17
+PyStemmer==3.1.0
+numpy
+scikit-learn
+pyyaml
+sentence-transformers==6.3.0

@@ -1,0 +1,10 @@
+# Offline smoke test: tiny hand-written fixture, mock LLM, LSA "dense" retriever, no reranker.
+# python -m dra.cli --config configs/smoke.yaml prepare && ... (see scripts/smoke_test.sh)
+_base: default.yaml
+run: {n_questions: 8, n_runs: 1, output_dir: results_smoke, concurrency: 2}
+llm: {provider: mock, model: mock, cache_path: cache/smoke_cache.sqlite}
+data:
+  hotpot_path: tests/fixtures/hotpot_mini.json
+  eval_path: data_smoke/eval_questions.jsonl
+  corpus_path: data_smoke/corpus.jsonl
+retrieval: {index_dir: data_smoke/index, dense_backend: lsa, rerank: false, reranker_backend: lexical}

@@ -1,0 +1,69 @@
+# Default configuration for the Deep-Research Agent (Project A).
+# Experiments in configs/experiments.yaml override parts of this file.
+# Secrets (API key) NEVER go here: they come from environment variables / .env.
+
+run:
+  seed: 13                 # question sampling + bootstrap seed
+  n_questions: 200         # evaluation questions (minimum required by the brief)
+  n_runs: 1                # independent runs per config (use 3 for headline results)
+  output_dir: results
+  concurrency: 2           # parallel questions; keep low for free tiers
+
+llm:
+  provider: openai         # openai (any OpenAI-compatible endpoint) | mock (offline tests)
+  base_url_env: LLM_BASE_URL
+  api_key_env: LLM_API_KEY
+  model_env: LLM_MODEL     # exact pinned model ID, e.g. nvidia/nemotron-3-ultra:free
+  model: null              # set here to override the env var
+  temperature: 0.6
+  max_tokens: 1024
+  requests_per_minute: 30  # client-side throttle (OpenRouter free ~20, NVIDIA ~40)
+  max_retries: 6
+  timeout_s: 120
+  cache_path: cache/llm_cache.sqlite
+  tool_mode: native        # native (OpenAI function calling) | react (JSON-in-text, for flaky models)
+  json_mode: false         # send response_format=json_object for JSON steps (only if the provider supports it)
+  extra_body: {}           # provider-specific options, e.g. {reasoning: {enabled: false}}
+
+# Optional separate model for the verifier (same keys as llm). null = reuse llm.
+verifier_llm: null
+
+data:
+  hotpot_path: data/raw/hotpot_dev_distractor_v1.json
+  corpus_questions: all    # paragraphs from this many dev questions form the corpus ("all" ~ 66k paragraphs)
+  eval_path: data/processed/eval_questions.jsonl
+  corpus_path: data/processed/corpus.jsonl
+  question_lang: en        # en | hy  (hy = machine-translated Armenian questions, stretch goal)
+
+retrieval:
+  index_dir: data/index
+  retriever: hybrid        # bm25 | dense | hybrid (reciprocal rank fusion)
+  dense_backend: sentence-transformers   # sentence-transformers | lsa (offline TF-IDF+SVD fallback)
+  dense_model: BAAI/bge-small-en-v1.5
+  dense_query_prefix: "Represent this sentence for searching relevant passages: "
+  dense_batch_size: 128
+  rerank: true
+  reranker_backend: cross-encoder   # cross-encoder | lexical (offline tests only)
+  reranker_model: cross-encoder/ms-marco-MiniLM-L-6-v2
+  rerank_pool: 30          # candidates passed to the reranker
+  rrf_k: 60
+  k: 5                     # results per search call
+  snippet_sentences: 2     # best-matching sentences shown per search hit
+
+mcp:
+  transport: stdio         # stdio (server subprocess) | inprocess (same protocol, no subprocess)
+
+system:
+  type: agentic            # rag | agentic
+  rag_k: 5                 # documents given to single-shot RAG
+  max_tool_calls: 8        # search + open_document budget per question
+  max_steps: 14            # hard cap on LLM turns in the agent loop
+  max_tool_output_chars: 4000
+  verifier:
+    enabled: true
+    action: abstain        # annotate | abstain | revise
+    abstain_threshold: 0.5 # abstain when answer support score < threshold
+    max_claims: 6
+    evidence_docs: 3       # docs retrieved per claim
+    batch_claims: true     # judge all claims in one call (cheaper) vs one call per claim
+    revise_budget: 4       # extra tool calls for one revision round (action=revise)

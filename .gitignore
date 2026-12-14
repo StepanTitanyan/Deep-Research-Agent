@@ -1,0 +1,11 @@
+.env
+data/
+data_smoke/
+cache/
+results/
+results_smoke/
+__pycache__/
+*.egg-info/
+.venv/
+report/figures/
+.DS_Store
