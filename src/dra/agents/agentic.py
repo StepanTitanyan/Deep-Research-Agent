@@ -10,7 +10,7 @@ import json
 
 from .. import prompts
 from ..tools import ToolClient, docs_in, format_tool_result, sentences_in
-from .common import Trace, final_from_args, parse_args, parse_json, parse_text_actions
+from .common import Trace, final_from_args, parse_args, parse_json, parse_text_actions, salvage_answer
 
 
 class AgentRun:
@@ -74,7 +74,12 @@ class AgentRun:
             return prompts.BUDGET_EXHAUSTED
         self.used += 1
         if name == "search":
-            args = {"query": str(args.get("query", "")), **({"k": args["k"]} if "k" in args else {})}
+            call = {"query": str(args.get("query") or "")}
+            try:  # a bad `k` from the model must not fail the tool call and abort the question
+                call["k"] = int(args["k"])
+            except (KeyError, TypeError, ValueError):
+                pass
+            args = call
             self.queries.append(args["query"])
         else:
             args = {"doc_id": str(args.get("doc_id") or args.get("title") or args.get("id") or "")}
@@ -91,13 +96,17 @@ class AgentRun:
                 self.retrieved.append(d)
             if name == "open_document" and d not in self.opened:
                 self.opened.append(d)
-        self.seen.update(sentences_in(name, res))
-        return format_tool_result(name, res, int(self.sys_cfg.get("max_tool_output_chars", 4000)))
+        text = format_tool_result(name, res, int(self.sys_cfg.get("max_tool_output_chars", 4000)))
+        # only sentences that survived truncation were actually shown to the model
+        self.seen.update({sid: s for sid, s in sentences_in(name, res).items() if f"[{sid}]" in text})
+        return text
 
     # ------------------------------------------------------------------ main loop
     def run(self, extra_budget: int = 0) -> dict:
-        self.budget += extra_budget
-        max_steps = int(self.sys_cfg.get("max_steps", 14)) + (extra_budget + 1 if extra_budget else 0)
+        max_steps = int(self.sys_cfg.get("max_steps", 14))
+        if extra_budget:  # revision round: exactly `extra_budget` more calls, however many were left
+            self.budget = self.used + extra_budget
+            max_steps = self.steps + extra_budget + 2
         stop_reason = "max_steps"
         while self.steps < max_steps:
             out_of_budget = self.used >= self.budget
@@ -138,7 +147,7 @@ class AgentRun:
         obj = parse_json(resp.content, require="answer")
         if obj:
             return self._finish(final_from_args(obj), stop_reason)
-        return self._finish({"answer": (resp.content or "").strip()[:200], "justification": "", "citations": []},
+        return self._finish({"answer": salvage_answer(resp.content), "justification": "", "citations": []},
                             "no_final_answer")
 
     def _finish(self, final: dict, stop_reason: str) -> dict:
@@ -167,8 +176,8 @@ class AgentRun:
                 "format_errors": self.format_errors, "tool_errors": self.tool_errors}
 
 
-def messages_preview(messages: list[dict], max_chars: int = 600) -> list[dict]:
-    """Compact transcript for logs/UI."""
+def messages_preview(messages: list[dict], max_chars: int | None = None) -> list[dict]:
+    """Transcript for logs (complete by default, it is what error analysis reads)."""
     out = []
     for m in messages:
         c = m.get("content") or ""

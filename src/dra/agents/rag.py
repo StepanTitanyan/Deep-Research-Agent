@@ -1,9 +1,26 @@
-"""Single-shot RAG baseline: one search with the question, read the top-k docs, answer once."""
+"""The two one-call baselines: single-shot RAG (one search, read the top-k docs, answer once) and
+closed book (no documents at all, which shows how much the model already knows)."""
 from __future__ import annotations
 
 from .. import prompts
 from ..tools import ToolClient, docs_in, sentences_in
-from .common import Trace, final_from_args, parse_json
+from .common import Trace, final_from_args, parse_json, salvage_answer
+
+
+def run_closed_book(question: str, llm, trace: Trace, sample_key: str) -> tuple[dict, dict]:
+    messages = [{"role": "system", "content": prompts.CLOSED_BOOK_SYSTEM},
+                {"role": "user", "content": f"Question: {question}"}]
+    resp = llm.chat(messages, json_mode=True, sample_key=f"{sample_key}|closed", tag="closed_book")
+    trace.add_llm("closed_book", resp)
+    obj = parse_json(resp.content, require="answer")
+    if obj:
+        final, stop = {**final_from_args(obj), "citations": []}, "final_answer"
+    else:
+        final, stop = {"answer": salvage_answer(resp.content), "justification": "", "citations": []}, \
+            "no_final_answer"
+    state = {"retrieved_docs": [], "opened_docs": [], "queries": [], "seen_sentences": [],
+             "tool_calls_used": 0, "llm_steps": 1, "format_errors": int(obj is None), "tool_errors": 0}
+    return {**final, "stop_reason": stop, "tool_calls_used": 0}, {"state": state, "seen": {}}
 
 
 def run_rag(question: str, llm, tools: ToolClient, sys_cfg: dict, trace: Trace, sample_key: str,
@@ -29,8 +46,8 @@ def run_rag(question: str, llm, tools: ToolClient, sys_cfg: dict, trace: Trace, 
     if obj:
         final, stop = final_from_args(obj), "final_answer"
     else:
-        final, stop = {"answer": (resp.content or "").strip().split("\n")[0][:200], "justification": "",
-                       "citations": []}, "no_final_answer"
+        final, stop = {"answer": salvage_answer(resp.content), "justification": "", "citations": []}, \
+            "no_final_answer"
     state = {"retrieved_docs": docs, "opened_docs": docs, "queries": [question], "seen_sentences": sorted(seen),
              "tool_calls_used": 1 + len(docs), "llm_steps": 1, "format_errors": int(obj is None), "tool_errors": 0}
     return {**final, "stop_reason": stop, "tool_calls_used": 1 + len(docs)}, {"state": state, "seen": seen}

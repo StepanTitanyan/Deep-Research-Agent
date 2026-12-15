@@ -33,7 +33,7 @@ def export_tasks(cfg: dict, out: str | Path, agent_name: str = "hotpot_verified_
     budget = cfg["system"].get("max_tool_calls", 8)
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    with open(out, "w") as f:
+    with open(out, "w", encoding="utf-8") as f:
         for r in rows:
             task = {
                 "responses_create_params": {

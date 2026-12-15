@@ -13,7 +13,7 @@ Everything in the brief is implemented:
 | Retrieval served as MCP tools (`search`, `open_document`) | `src/dra/mcp_server.py` (MCP SDK 2.x), client in `src/dra/tools.py` |
 | Agent loop with tool-call budget | `src/dra/agents/agentic.py` |
 | Claim-level verifier with per-claim citations | `src/dra/agents/verifier.py` |
-| Single-shot RAG vs agentic vs agentic + verifier | `configs/experiments.yaml` group `main` |
+| Single-shot RAG vs agentic vs agentic + verifier (plus a closed-book control) | `configs/experiments.yaml` group `main` |
 | Ablations: retriever, reranker, budget sweep, verifier on/off | groups `retriever`, `budget`, `verifier` |
 | ≥ 200 questions with gold answers | 200 HotpotQA dev questions (seeded, stratified) |
 | Accuracy, citation precision, hallucination rate, cost / question | `src/dra/eval/metrics.py`, `analyze.py` |
@@ -24,19 +24,16 @@ Everything in the brief is implemented:
 | Engineering rules: config/env, disk cache, pinned versions, throttle/backoff, cost reporting | `configs/`, `.env`, `src/dra/llm.py`, `requirements.txt` |
 | Report | `report/report_template.md` → `dra report` → `report/report.md` |
 
-> **Status.** The code is complete and tested offline (13 tests + an end-to-end smoke run with a mock
-> model). The real experiments need **your** API key, so the results tables in the report are filled
-> in when you run the steps below. Two things couldn't be exercised in the build environment
-> because Hugging Face was unreachable: the `sentence-transformers` dense encoder and the
-> cross-encoder reranker. Their code uses the standard `SentenceTransformer.encode` and
-> `CrossEncoder.predict` APIs, but run **step 4** first and check the retrieval sanity output.
+> **Status.** The code is tested offline (unit tests and an end-to-end smoke run with a mock model).
+> The real experiments need **your** API key; the report tables fill in when you run the steps below.
 
 ---
 
 ## 0. Prerequisites
 
-* Python ≥ 3.10 (tested with 3.13). A laptop is enough: the LLM runs remotely. Building the dense index
-  of ~66k paragraphs takes ~3 min on a Colab T4 and ~15–25 min on a laptop CPU.
+* Python ≥ 3.12 (tested with 3.13). A laptop is enough: the LLM runs remotely. Building the dense index
+  of ~66k paragraphs takes a few minutes on a GPU and ~15–25 min on a laptop CPU. `retrieval.device: auto`
+  uses CUDA when present and the CPU otherwise (on a Mac too).
 * One free API account per teammate (see §6 for why):
   * **NVIDIA API Catalog** (recommended, no daily cap but ~40 req/min): <https://build.nvidia.com>, phone verification.
   * **OpenRouter** `:free` models: only ~50 requests/day per account, so use it for debugging, not for the full grid.
@@ -46,11 +43,12 @@ Everything in the brief is implemented:
 
 ```bash
 git clone <your-repo> project-a && cd project-a        # or unzip the archive
-python -m venv .venv && source .venv/bin/activate       # Windows: .venv\Scripts\activate
+python -m venv .venv && source .venv/bin/activate       # Windows PowerShell: .venv\Scripts\Activate.ps1
+# Windows with an NVIDIA GPU: install a CUDA build of torch first (command from pytorch.org)
 pip install -r requirements.txt
 pip install -e .                                        # installs the `dra` command
 bash scripts/smoke_test.sh                              # offline end-to-end check, ~1 min, no key needed
-pytest -q                                               # 13 tests
+pytest -q                                               # unit + end-to-end tests
 ```
 
 ## 2. Configure the model (never put keys in code)
@@ -61,11 +59,13 @@ cp .env.example .env
 dra check
 ```
 
-`dra check` sends one plain request and one function-calling request. If it prints
-`NO native tool call returned`, set `llm.tool_mode: react` in `configs/default.yaml` (JSON-in-text
+`dra check` sends one plain request, one function-calling request and one verifier judge request. If it
+prints `NO native tool call returned`, set `llm.tool_mode: react` in `configs/default.yaml` (JSON-in-text
 actions) or choose another model. **Pin the exact model ID** and write it down with the date.
-Reasoning models: if answers come back empty because the token budget is spent on reasoning, raise
-`llm.max_tokens` or disable reasoning via `llm.extra_body` (provider-specific).
+
+Candidate models on build.nvidia.com (check the live catalog): `nvidia/nemotron-3.5-lightning-30b-a3b`
+(small and fast) and `nvidia/nemotron-3-ultra-550b-a55b` (large). `configs/default.yaml` turns Nemotron's
+reasoning off through `llm.extra_body`; with it on, replies are easily cut off by `max_tokens`.
 
 ## 3. Data: download HotpotQA and build the corpus
 
@@ -82,6 +82,7 @@ the 200 eval questions are always kept). Report whichever size you use.
 
 ```bash
 dra index                                   # BM25 + dense (BAAI/bge-small-en-v1.5)
+dra eval-retrieval                          # recall of gold paragraphs per retriever, no API calls
 dra serve --transport streamable-http &     # optional: inspect the MCP server with the MCP Inspector
 dra ask --exp agentic_verify "What government position was held by the woman who portrayed Corliss Archer in the film Kiss and Tell?"
 ```
@@ -102,15 +103,27 @@ Then the full grid, group by group (each command is **resumable**: re-run it aft
 quota stop and it continues where it left off):
 
 ```bash
-dra suite --group main --runs 3        # rag, agentic, agentic_verify   × 3 runs  (headline table)
+dra suite --group main --runs 1        # closed_book, rag, agentic, agentic_verify: first headline numbers
+dra suite --group main --runs 3        # adds runs 2 and 3 (run 1 is not repeated)
 dra suite --group retriever            # bm25 / dense / hybrid / bm25+rerank
 dra suite --group budget               # tool-call budget 1, 2, 4, 8, 16
 dra suite --group verifier             # verifier variants (abstain / annotate / revise / per-claim / on RAG)
-dra translate --lang hy && dra suite --group stretch   # Armenian questions + JSON-in-text tool calls
+dra translate --file translations/eval_questions_hy.tsv   # Armenian question files from the table
+dra run --exp crossling_hy             # Armenian questions, names in Armenian script
+dra run --exp crossling_hy_names       # same, with English names in brackets
+dra run --exp react_mode               # JSON-in-text tool calls (optional)
 ```
 
-`dra estimate` prints the expected number of API calls (≈ 15k for main+retriever+budget+verifier,
-i.e. ~8 h at 30 requests/min; identical sub-runs are free because they hit the cache).
+The Armenian questions are kept in `translations/eval_questions_hy.tsv` (English question, Armenian question
+with the English spelling of names in brackets); the command above builds both variants from it. Check a
+sample by hand before reporting. `dra translate --lang hy` (without `--file`) translates with the model instead
+and writes the same two variants.
+
+`dra estimate` prints the expected number of API calls (≈ 16k for main+retriever+budget+verifier,
+i.e. ~9 h at 30 requests/min; identical sub-runs are free because they hit the cache).
+
+If the verifier rejects too much, `dra diagnose` reads the saved results and says why (unreadable or
+empty judge replies, missing evidence ids, or real NOT_ENOUGH_INFO labels), with examples. No API calls.
 
 ## 6. Splitting the work across three accounts
 
@@ -123,15 +136,17 @@ dra suite --group main --runs 3 \     dra suite --group main --runs 3 \     dra 
 ```
 
 Each writes `results/<exp>/run<r>/preds.part<i>of3.jsonl`. Copy everyone's `results/` folders into one
-(file names don't clash) and `dra analyze` merges them automatically. Also share `cache/llm_cache.sqlite`
-if you want re-runs to be free for everyone. Use the **same model ID and config** on all machines: the
-runner refuses to mix results from different configs in one folder.
+(file names don't clash) and `dra analyze` merges them automatically. The cache files cannot be merged
+by copying them (they have the same name), so each teammate keeps their own. Use the **same code, model
+ID and config** on all machines: the runner refuses to add to a folder produced differently, and
+`dra analyze` warns when parts of an experiment do not match.
 
 ## 7. Analysis, report and demo
 
 ```bash
 dra analyze        # results/analysis/: results.md, summary.csv, paired.csv, per_question.csv, figures
 dra report         # report/report.md with all tables/figures filled in; write the ✍️ sections
+                   # once you have edited report.md it is left alone: new numbers go to report.generated.md
 dra ui             # Gradio demo at http://localhost:7860  (add --share for a public link in Colab)
 ```
 
@@ -147,7 +162,8 @@ tool call (`events`), the claims and evidence, and the automatic `error_category
 
 `nemo_gym_env/hotpot_verified/` is a resources server for nemo-gym 0.7.0 with `search`/`open_document`
 tool endpoints and a `verify()` that scores strict answer match plus citation precision/recall
-(optional citation-weighted reward for RL). See `nemo_gym_env/README.md`.
+(optional citation-weighted reward for RL). See `nemo_gym_env/README.md`. It needs its own environment
+(Python ≥ 3.13.14, older `openai`/`mcp` than this project) and Linux, macOS or WSL2.
 
 ---
 
@@ -190,6 +206,7 @@ tests/                      unit + end-to-end tests (mock LLM)       scripts/smo
 
 ## Troubleshooting
 
+* **The verifier abstains on everything**: run `dra diagnose`, then `dra check`.
 * **429 / quota**: the client backs off and retries; after 5 consecutive failed questions the run stops
   with a message. Re-run the same command later to resume. Lower `llm.requests_per_minute` and
   `run.concurrency`.

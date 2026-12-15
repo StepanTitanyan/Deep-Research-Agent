@@ -34,7 +34,8 @@ class Trace:
         st["completion_tokens"] += resp.completion_tokens
         self.events.append({"type": "llm", "tag": tag, "content": (resp.content or "")[:2000],
                             "tool_calls": resp.tool_calls, "prompt_tokens": resp.prompt_tokens,
-                            "completion_tokens": resp.completion_tokens, "cached": resp.cached})
+                            "completion_tokens": resp.completion_tokens, "cached": resp.cached,
+                            "finish_reason": resp.finish_reason})
 
     def add_tool(self, stage: str, name: str, args: dict, latency: float, ok: bool, docs: list[str]) -> None:
         self.tool_calls += 1
@@ -148,6 +149,8 @@ def normalize_citations(cits: Any) -> list[str]:
         if isinstance(c, dict):
             c = c.get("id") or f"{c.get('title', '')}#{c.get('sentence', c.get('sent_id', ''))}"
         c = str(c).strip().strip("'\"")
+        if c.startswith("(") and c.endswith(")"):  # "(Title#0)"; "(500) Days of Summer#1" stays as it is
+            c = c[1:-1].strip()
         m = _CIT.match(c)
         if m:
             c = f"{m.group(1).strip()}#{int(m.group(2))}"
@@ -156,11 +159,54 @@ def normalize_citations(cits: Any) -> list[str]:
     return out
 
 
+_QUALIFIER = re.compile(r"\s*\([^()]*\)(?=#\d+$)")  # the "(1945 film)" in "Kiss and Tell (1945 film)#0"
+
+
+def match_ids(citations: list[str], known) -> list[str]:
+    """Map citations onto the known sentence ids, ignoring letter case. Models often leave out the
+    bracketed part of a title ("Kiss and Tell#0"); that is accepted when only one known id fits."""
+    lookup = {k.lower(): k for k in known}
+    short: dict[str, set] = {}
+    for k in known:
+        short.setdefault(_QUALIFIER.sub("", k).lower(), set()).add(k)
+    for alias, ids in short.items():
+        if len(ids) == 1:
+            lookup.setdefault(alias, next(iter(ids)))
+    out: list[str] = []
+    for c in citations:
+        c = lookup.get(c.lower(), c)
+        if c not in out:
+            out.append(c)
+    return out
+
+
+_ANSWER_FIELD = re.compile(r'"answer"\s*:\s*"((?:[^"\\]|\\.)*)"')
+
+
+def salvage_answer(text: str | None) -> str:
+    """Answer from a reply that is not valid JSON (for example one cut off by max_tokens)."""
+    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
+    m = _ANSWER_FIELD.search(text)
+    if m:
+        try:
+            return json.loads(f'"{m.group(1)}"').strip()
+        except json.JSONDecodeError:
+            return m.group(1).strip()
+    lines = [x.strip() for x in text.split("\n") if x.strip() and x.strip()[0] not in "{}`["]
+    return lines[0][:200] if lines else ""
+
+
 def final_from_args(args: dict | None) -> dict:
     args = args or {}
-    ans = args.get("answer", "")
-    if isinstance(ans, (list, dict)):
-        ans = json.dumps(ans)
+    ans = args.get("answer")
+    if isinstance(ans, list) and len(ans) == 1:
+        ans = ans[0]
+    if ans is None:
+        ans = ""
+    elif isinstance(ans, bool):  # yes/no questions are sometimes answered with true/false
+        ans = "yes" if ans else "no"
+    elif isinstance(ans, (list, dict)):
+        ans = json.dumps(ans, ensure_ascii=False)
     return {
         "answer": str(ans).strip(),
         "justification": str(args.get("justification", "") or "").strip(),

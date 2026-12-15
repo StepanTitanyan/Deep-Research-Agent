@@ -7,7 +7,7 @@ run:
   n_questions: 200         # evaluation questions (minimum required by the brief)
   n_runs: 1                # independent runs per config (use 3 for headline results)
   output_dir: results
-  concurrency: 2           # parallel questions; keep low for free tiers
+  concurrency: 6           # parallel questions; requests_per_minute below is what actually limits the API
 
 llm:
   provider: openai         # openai (any OpenAI-compatible endpoint) | mock (offline tests)
@@ -17,13 +17,16 @@ llm:
   model: null              # set here to override the env var
   temperature: 0.6
   max_tokens: 1024
-  requests_per_minute: 30  # client-side throttle (OpenRouter free ~20, NVIDIA ~40)
-  max_retries: 6
+  requests_per_minute: 12  # client-side throttle per key, rejected attempts included (NVIDIA allows ~40 when not busy)
+  max_retries: 12
   timeout_s: 120
   cache_path: cache/llm_cache.sqlite
   tool_mode: native        # native (OpenAI function calling) | react (JSON-in-text, for flaky models)
   json_mode: false         # send response_format=json_object for JSON steps (only if the provider supports it)
-  extra_body: {}           # provider-specific options, e.g. {reasoning: {enabled: false}}
+  # Provider-specific options. This turns reasoning off for NVIDIA Nemotron models: with it on, the
+  # reasoning text eats max_tokens and replies (the verifier's above all) come back empty or cut off.
+  # OpenRouter uses {reasoning: {enabled: false}} instead. Use {} for models without reasoning.
+  extra_body: {chat_template_kwargs: {enable_thinking: false}}
 
 # Optional separate model for the verifier (same keys as llm). null = reuse llm.
 verifier_llm: null
@@ -42,6 +45,7 @@ retrieval:
   dense_model: BAAI/bge-small-en-v1.5
   dense_query_prefix: "Represent this sentence for searching relevant passages: "
   dense_batch_size: 32
+  device: auto             # embeddings + reranker: auto (CUDA if present, else CPU) | cpu | cuda | mps
   rerank: true
   reranker_backend: cross-encoder   # cross-encoder | lexical (offline tests only)
   reranker_model: cross-encoder/ms-marco-MiniLM-L-6-v2
@@ -67,3 +71,6 @@ system:
     evidence_docs: 3       # docs retrieved per claim
     batch_claims: true     # judge all claims in one call (cheaper) vs one call per claim
     revise_budget: 4       # extra tool calls for one revision round (action=revise)
+    max_tokens: 2048       # room for the claim list and the verdicts (doubled on the retry)
+    retries: 1             # ask again when a reply cannot be read
+    on_error: keep         # keep | abstain: what to do when the verifier's replies stay unreadable

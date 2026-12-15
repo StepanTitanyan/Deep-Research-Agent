@@ -28,7 +28,7 @@ def estimate(config_path, groups: list[str], runs: int | None, rpm: float | None
         sysc, v = cfg["system"], cfg["system"]["verifier"]
         nq = n or cfg["run"]["n_questions"]
         nr = runs or (3 if "main" in d.get("group", []) else cfg["run"]["n_runs"])
-        agent = 1 if sysc["type"] == "rag" else min(sysc["max_tool_calls"], AVG_TOOL_TURNS) + 1
+        agent = 1 if sysc["type"] in ("rag", "closed_book") else min(sysc["max_tool_calls"], AVG_TOOL_TURNS) + 1
         ver, revise = 0.0, 0.0
         if v.get("enabled"):
             ver = 2 if v.get("batch_claims", True) else 1 + AVG_CLAIMS

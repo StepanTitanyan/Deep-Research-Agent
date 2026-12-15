@@ -1,4 +1,6 @@
-# Pinned versions (resolved 2026-12-05, Python 3.13). Install: pip install -r requirements.txt && pip install -e .
+# Pinned versions (resolved 2026-12-05, Python 3.13). Needs Python 3.12 or newer (numpy 2.5).
+# Install: pip install -r requirements.txt && pip install -e .
+# With an NVIDIA GPU on Windows, install a CUDA build of torch first (see pytorch.org): PyPI's is CPU-only.
 openai==3.65.0
 mcp==2.3.0
 bm25s==0.3.17
@@ -16,4 +18,4 @@ transformers==5.26.0
 # demo UI
 gradio==6.33.0
 # only needed if the CMU download mirror is down
-datasets
+datasets==5.2.0

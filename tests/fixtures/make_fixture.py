@@ -98,5 +98,5 @@ rows = [{"_id": i, "question": q, "answer": a, "type": t, "level": "hard", "supp
          "context": [[title, [" " + s if j else s for j, s in enumerate(P[title])]] for title in ctx]}
         for i, q, a, t, sf, ctx in Q]
 out = Path(__file__).with_name("hotpot_mini.json")
-out.write_text(json.dumps(rows, indent=1, ensure_ascii=False))
+out.write_text(json.dumps(rows, indent=1, ensure_ascii=False), encoding="utf-8", newline="\n")
 print(f"wrote {out} ({len(rows)} questions, {len(P)} paragraphs)")

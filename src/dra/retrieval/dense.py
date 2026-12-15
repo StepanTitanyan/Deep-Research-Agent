@@ -18,10 +18,22 @@ def _l2norm(x: np.ndarray) -> np.ndarray:
     return (x / n).astype(np.float32)
 
 
+def resolve_device(device: str | None = "auto") -> str:
+    """'auto' means CUDA when there is one, else CPU. Apple's MPS is only used when asked for,
+    because the encoder failed on it on a teammate's Mac."""
+    if device and device != "auto":
+        return device
+    try:
+        import torch
+    except ImportError:
+        return "cpu"
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
 class STEncoder:
-    def __init__(self, model_name: str, query_prefix: str = "", batch_size: int = 128):
+    def __init__(self, model_name: str, query_prefix: str = "", batch_size: int = 128, device: str = "auto"):
         from sentence_transformers import SentenceTransformer
-        self.model = SentenceTransformer(model_name, device="cpu")
+        self.model = SentenceTransformer(model_name, device=resolve_device(device))
         self.query_prefix = query_prefix or ""
         self.batch_size = batch_size
 
@@ -41,7 +53,8 @@ class STEncoder:
 
     @classmethod
     def load(cls, path: Path, cfg: dict) -> "STEncoder":
-        return cls(cfg["dense_model"], cfg.get("dense_query_prefix", ""), cfg.get("dense_batch_size", 128))
+        return cls(cfg["dense_model"], cfg.get("dense_query_prefix", ""), cfg.get("dense_batch_size", 128),
+                   cfg.get("device", "auto"))
 
 
 class LSAEncoder:
@@ -79,7 +92,8 @@ def make_encoder(cfg: dict):
     backend = cfg.get("dense_backend", "sentence-transformers")
     if backend == "lsa":
         return LSAEncoder()
-    return STEncoder(cfg["dense_model"], cfg.get("dense_query_prefix", ""), cfg.get("dense_batch_size", 128))
+    return STEncoder(cfg["dense_model"], cfg.get("dense_query_prefix", ""), cfg.get("dense_batch_size", 128),
+                     cfg.get("device", "auto"))
 
 
 def load_encoder(path: Path, cfg: dict):

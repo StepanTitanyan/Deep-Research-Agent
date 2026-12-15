@@ -18,7 +18,7 @@ How to work:
 When you call final_answer:
 - answer: the shortest possible answer — an entity, a date, a number, or "yes"/"no". Not a sentence.
 - justification: 1-3 sentences stating the facts that lead to the answer (the reasoning chain).
-- citations: the sentence ids (e.g. "Shirley Temple#1") that support those facts. Cite only ids you have seen.
+- citations: the sentence ids (e.g. "Shirley Temple#1") that support those facts. Cite only ids you have seen, copied exactly.
 Always give your best answer, even if the evidence is incomplete."""
 
 REACT_FORMAT = """
@@ -47,6 +47,14 @@ FINAL_ANSWER_TOOL = {
     },
 }
 
+CLOSED_BOOK_SYSTEM = """You answer questions from your own knowledge; no documents are available. \
+Reply with a single JSON object and nothing else:
+{"answer": "<shortest possible answer: entity, date, number or yes/no>",
+ "justification": "<1-2 sentences>"}
+Always give your best answer."""
+
+JSON_REMINDER = "Reply with ONLY the JSON object in the requested format: no explanation, no other text."
+
 BUDGET_EXHAUSTED = "Tool budget exhausted. Call final_answer now with your best answer and citations."
 NO_ACTION_NUDGE = "You must either call a tool or call final_answer. Do not answer in plain text."
 
@@ -68,8 +76,13 @@ Retrieved sentences:
 {context}"""
 
 DECOMPOSE_SYSTEM = """You split an answer to a question into atomic, independently checkable factual claims. \
-Each claim is one short declarative sentence about named entities (no pronouns). Include the bridge facts \
+Each claim is one short declarative sentence about named entities (no pronouns), always written in English (translate if the question is in another language). Include the bridge facts \
 used to reach the answer, and make the LAST claim state the final answer to the question in full-sentence form. \
+Restate the given answer, never correct it: the last claim asserts exactly that answer (copy a name, number \
+or date word for word), even if you think it is wrong. Every claim is about the world, never about the question.
+The last claim must be a factual sentence that can be checked on its own: for a yes/no or comparison question, \
+state the fact itself (for example "X and Y are both American." or "X was founded before Y."), never \
+"The answer is yes."
 At most {max_claims} claims. Reply with JSON only: {{"claims": ["...", "..."]}}"""
 
 DECOMPOSE_USER = """Question: {question}
@@ -78,15 +91,22 @@ Justification: {justification}"""
 
 VERIFY_SYSTEM = """You are a strict fact-checker. For each claim decide, using ONLY the evidence sentences given \
 (not your own knowledge), whether it is:
-- SUPPORTED: the evidence states or directly entails the claim;
+- SUPPORTED: the evidence states or entails the claim, also by combining several sentences or by a simple
+  comparison of the dates, numbers, places or nationalities they give;
 - REFUTED: the evidence contradicts the claim;
 - NOT_ENOUGH_INFO: the evidence does neither.
 For each claim give the ids of the evidence sentences you used and support_probability, your probability \
 (0.0-1.0) that the claim is supported by the evidence.
+Refer to each claim by its number only. Copy evidence ids exactly as shown in the brackets, including any part \
+of a title in parentheses.
+The question is shown only so that you know what the claims are about; it is not evidence. A claim that states \
+the answer is SUPPORTED only if the evidence shows that it answers that question.
 Reply with JSON only:
 {"verdicts": [{"claim": 1, "label": "SUPPORTED", "evidence": ["Title#0"], "support_probability": 0.95}, ...]}"""
 
-VERIFY_USER = """Evidence sentences:
+VERIFY_USER = """Question: {question}
+
+Evidence sentences:
 {evidence}
 
 Claims:

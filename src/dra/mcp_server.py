@@ -29,8 +29,10 @@ SERVER_INSTRUCTIONS = (
 def build_server(retrieval_cfg: dict, corpus_path: str) -> MCPServer:
     corpus = Corpus.load(corpus_path)
     retriever = Retriever(corpus, retrieval_cfg)
+    retriever.validate()
     default_k = int(retrieval_cfg.get("k", 5))
-    server = MCPServer("hotpot-wiki-search", instructions=SERVER_INSTRUCTIONS)
+    # WARNING: at INFO the server floods the console with one line per model-file request
+    server = MCPServer("hotpot-wiki-search", instructions=SERVER_INSTRUCTIONS, log_level="WARNING")
 
     @server.tool()
     def search(query: str, k: int = default_k) -> dict:

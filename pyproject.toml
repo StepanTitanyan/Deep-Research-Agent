@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "dra"
 version = "1.0.0"
 description = "Deep-research agent with claim-level verified answers (AUA NLP final project A)"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 readme = "README.md"
 dependencies = []  # pinned in requirements.txt
 
@@ -15,6 +15,9 @@ dra = "dra.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+dra = ["ui/*.css"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

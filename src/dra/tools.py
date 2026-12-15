@@ -50,6 +50,7 @@ class ToolClient:
             env = dict(os.environ)
             env["DRA_RETRIEVAL_JSON"] = json.dumps(self.retrieval_cfg)
             env["DRA_CORPUS_PATH"] = self.corpus_path
+            env["PYTHONUTF8"] = "1"
             env["PYTHONPATH"] = str(ROOT / "src") + os.pathsep + env.get("PYTHONPATH", "")
             target = StdioServerParameters(command=sys.executable, args=["-m", "dra.mcp_server"], env=env)
         self._client = await self._stack.enter_async_context(Client(target, read_timeout_seconds=300))

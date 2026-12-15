@@ -6,6 +6,9 @@
 experiments:
 
   # ---------------- Main comparison (report with n_runs: 3) ----------------
+  closed_book:             # no documents at all: how much the model already knows (contamination check)
+    group: [main]
+    system: {type: closed_book, verifier: {enabled: false}}
   rag:
     group: [main, verifier]
     system: {type: rag, verifier: {enabled: false}}
@@ -63,9 +66,17 @@ experiments:
   agentic_verify_per_claim:
     group: [verifier]
     system: {type: agentic, verifier: {enabled: true, action: abstain, batch_claims: false}}
+  agentic_verify_ultra:    # a stronger judge on the same agent answers (the agent's steps come from the cache)
+    group: [verifier]
+    system: {type: agentic, verifier: {enabled: true, action: abstain}}
+    verifier_llm: {model: nvidia/nemotron-3-ultra-550b-a55b}
 
   # ---------------- Stretch goals ----------------
-  crossling_hy:            # Armenian questions over English evidence (run `dra translate` first)
+  crossling_hy_names:      # the same, with the English spelling of names in brackets (how much is lost on names?)
+    group: [stretch]
+    data: {question_lang: hy_names}
+    system: {type: agentic, verifier: {enabled: true, action: abstain}}
+  crossling_hy:            # Armenian questions over English evidence (`dra translate --file translations/eval_questions_hy.tsv` first)
     group: [stretch]
     data: {question_lang: hy}
     system: {type: agentic, verifier: {enabled: true, action: abstain}}

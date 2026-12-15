@@ -111,6 +111,16 @@ class RateLimiter:
             time.sleep(t - now)
 
 
+_LIMITERS: dict[tuple, RateLimiter] = {}
+_LIMITERS_LOCK = threading.Lock()
+
+
+def shared_limiter(base_url: str | None, api_key: str | None, rpm: float | None) -> RateLimiter:
+    """Rate limits belong to the account, so policy and verifier models on one key share one."""
+    with _LIMITERS_LOCK:
+        return _LIMITERS.setdefault((base_url, api_key, rpm), RateLimiter(rpm))
+
+
 # --------------------------------------------------------------------------- client
 class LLM:
     """Chat-completions client. Use `make_llm(cfg_llm)` to construct."""
@@ -122,8 +132,9 @@ class LLM:
         self.base_url = s["base_url"]
         self.api_key = s["api_key"]
         self.cache = DiskCache(cfg["cache_path"])
-        self.limiter = RateLimiter(cfg.get("requests_per_minute"))
+        self.limiter = shared_limiter(self.base_url, self.api_key, cfg.get("requests_per_minute"))
         self._client = None
+        self._warned_length = False
         self.provider = cfg.get("provider", "openai")
         if self.provider == "openai" and not self.model:
             raise LLMError(f"No model ID: set {cfg.get('model_env', 'LLM_MODEL')} in .env or llm.model in the config")
@@ -134,6 +145,8 @@ class LLM:
         if self._client is None:
             if not self.api_key:
                 raise LLMError(f"Missing API key: set {self.cfg.get('api_key_env', 'LLM_API_KEY')} in .env")
+            if not self.base_url:  # the OpenAI SDK would silently send the key to api.openai.com
+                raise LLMError(f"Missing endpoint: set {self.cfg.get('base_url_env', 'LLM_BASE_URL')} in .env")
             from openai import OpenAI
             self._client = OpenAI(base_url=self.base_url, api_key=self.api_key,
                                   timeout=self.cfg.get("timeout_s", 120), max_retries=0)
@@ -185,6 +198,7 @@ class LLM:
                      openai.InternalServerError, LLMError)
         max_retries = int(self.cfg.get("max_retries", 6))
         last_err: Exception | None = None
+        empty_replies = 0
         for attempt in range(max_retries + 1):
             self.limiter.wait()
             t0 = time.monotonic()
@@ -195,12 +209,22 @@ class LLM:
                 out = self.client.chat.completions.create(**kwargs)
                 if not getattr(out, "choices", None):
                     raise LLMError(f"Empty response (no choices): {getattr(out, 'error', out)}")
-                return self._parse(out, time.monotonic() - t0)
+                resp = self._parse(out, time.monotonic() - t0)
+                # an empty reply would be cached for good, so ask again before accepting it
+                if not resp.content.strip() and not resp.tool_calls and empty_replies < 2 and attempt < max_retries:
+                    empty_replies += 1
+                    if resp.finish_reason == "length" and not self._warned_length:
+                        self._warned_length = True
+                        print("[llm] WARNING: empty reply because max_tokens ran out. Turn reasoning off "
+                              "(llm.extra_body) or raise llm.max_tokens / system.verifier.max_tokens.")
+                    continue
+                return resp
             except retryable as e:  # back off and retry
                 last_err = e
                 if attempt == max_retries:
                     break
-                wait = min(60.0, 2.0 * (2 ** attempt)) * random.uniform(0.5, 1.5)
+                # short cap: a busy shared endpoint frees up within seconds, and long sleeps leave the quota unused
+                wait = min(10.0, 2.0 * (2 ** attempt)) * random.uniform(0.5, 1.5)
                 time.sleep(wait)
             except openai.BadRequestError as e:
                 raise LLMError(f"Bad request ({tag}): {e}") from e
@@ -235,7 +259,8 @@ _LOCK = threading.Lock()
 def make_llm(cfg_llm: dict) -> LLM:
     """One client per (provider, model, cache) so throttling is shared across threads."""
     s = llm_settings(cfg_llm)
-    k = json.dumps([cfg_llm.get("provider"), s["model"], s["base_url"], cfg_llm["cache_path"]])
+    # the whole config is the key: a changed temperature or extra_body must not reuse the old client
+    k = json.dumps([cfg_llm, s["model"], s["base_url"]], sort_keys=True, default=str)
     with _LOCK:
         if k not in _LLM_INSTANCES:
             _LLM_INSTANCES[k] = LLM(cfg_llm)

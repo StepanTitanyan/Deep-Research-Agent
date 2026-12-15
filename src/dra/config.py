@@ -34,7 +34,7 @@ def deep_merge(base: dict, override: dict) -> dict:
 
 
 def load_experiments(path: Path | str = EXPERIMENTS) -> dict[str, dict]:
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return yaml.safe_load(f)["experiments"]
 
 
@@ -46,10 +46,10 @@ def load_config(
 ) -> dict:
     """Return the merged config dict. `cfg["exp_name"]` names the experiment."""
     _load_dotenv()
-    with open(config_path) as f:
+    with open(config_path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
     if cfg.get("_base"):  # a config may extend another one: `_base: default.yaml`
-        with open(Path(config_path).parent / cfg["_base"]) as f:
+        with open(Path(config_path).parent / cfg["_base"], encoding="utf-8") as f:
             cfg = deep_merge(yaml.safe_load(f), {k: v for k, v in cfg.items() if k != "_base"})
     name = "default"
     if exp:
@@ -91,14 +91,32 @@ def llm_settings(llm_cfg: dict) -> dict:
     }
 
 
+# Settings that change where or how fast a run happens, not what it produces. Leaving them out of
+# the hash lets teammates (and Colab) combine results although their folders and hardware differ.
+_LLM_SPEED = ("requests_per_minute", "cache_path", "timeout_s", "max_retries")
+_NOT_HASHED = {
+    "llm": _LLM_SPEED,
+    "verifier_llm": _LLM_SPEED,
+    "data": ("hotpot_path", "eval_path", "corpus_path"),
+    "retrieval": ("index_dir", "device", "dense_batch_size"),
+}
+
+
+def prompt_fingerprint() -> str:
+    from . import prompts
+    texts = {k: str(getattr(prompts, k)) for k in dir(prompts) if k.isupper()}
+    return hashlib.sha256(json.dumps(texts, sort_keys=True).encode()).hexdigest()[:10]
+
+
 def config_hash(cfg: dict) -> str:
-    """Stable short hash of the parts of a config that change results."""
+    """Stable short hash of everything that changes results: settings and prompts."""
     keep = {k: cfg.get(k) for k in ("llm", "verifier_llm", "data", "retrieval", "system")}
     keep = json.loads(json.dumps(keep, default=str))
-    for sec in ("llm", "verifier_llm"):
+    for sec, keys in _NOT_HASHED.items():
         if keep.get(sec):
-            keep[sec].pop("requests_per_minute", None)
-            keep[sec].pop("cache_path", None)
+            for key in keys:
+                keep[sec].pop(key, None)
+    keep["prompts"] = prompt_fingerprint()
     return hashlib.sha256(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:10]
 
 

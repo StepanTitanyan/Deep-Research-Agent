@@ -11,8 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
-from ..data import read_jsonl
-from .dense import load_encoder, make_encoder
+from ..data import fingerprint, read_jsonl
+from .dense import load_encoder, make_encoder, resolve_device
 
 _TOKEN = re.compile(r"\w+", re.UNICODE)
 _STOP = set("""a an the of in on at to for from by with and or but is are was were be been being as that this
@@ -72,6 +72,8 @@ def build_index(corpus_path: str | Path, cfg: dict, which: tuple[str, ...] = ("b
     index_dir.mkdir(parents=True, exist_ok=True)
     corpus = Corpus.load(corpus_path)
     texts = [doc_text(d) for d in corpus.docs]
+    fp = fingerprint(corpus.docs)
+    built = _read_meta(index_dir).get("components", {})
     t0 = time.time()
     if "bm25" in which:
         stem = Stemmer.Stemmer("english")
@@ -82,8 +84,9 @@ def build_index(corpus_path: str | Path, cfg: dict, which: tuple[str, ...] = ("b
         df = Counter()
         for t in texts:
             df.update(set(simple_tokens(t)))
-        with open(index_dir / "df.json", "w") as f:
+        with open(index_dir / "df.json", "w", encoding="utf-8") as f:
             json.dump({"n_docs": len(texts), "df": df}, f)
+        built["bm25"] = fp
         print(f"[index] bm25 over {len(texts)} docs in {time.time() - t0:.1f}s")
     if "dense" in which:
         t1 = time.time()
@@ -94,9 +97,19 @@ def build_index(corpus_path: str | Path, cfg: dict, which: tuple[str, ...] = ("b
         out.mkdir(parents=True, exist_ok=True)
         np.save(out / "emb.npy", emb)
         enc.save(out)
+        built[out.name] = fp
         print(f"[index] dense ({out.name}) {emb.shape} in {time.time() - t1:.1f}s")
-    with open(index_dir / "meta.json", "w") as f:
-        json.dump({"n_docs": len(corpus), "corpus_path": str(corpus_path), "built": time.strftime("%Y-%m-%d %H:%M:%S")}, f)
+    with open(index_dir / "meta.json", "w", encoding="utf-8") as f:
+        json.dump({"n_docs": len(corpus), "corpus_path": str(corpus_path), "corpus_fingerprint": fp,
+                   "components": built, "built": time.strftime("%Y-%m-%d %H:%M:%S")}, f)
+
+
+def _read_meta(index_dir: Path) -> dict:
+    path = index_dir / "meta.json"
+    if not path.exists():
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
 
 
 # ----------------------------------------------------------------------------- search
@@ -113,10 +126,26 @@ class Retriever:
         self._emb = None
         self._ce = None
         self._lock = threading.RLock()  # MCP may run tool calls concurrently in threads
-        with open(self.index_dir / "df.json") as f:
+        with open(self.index_dir / "df.json", encoding="utf-8") as f:
             d = json.load(f)
         self._n = d["n_docs"]
         self._df = d["df"]
+        self._built = _read_meta(self.index_dir).get("components", {})
+        self._fp = fingerprint(corpus.docs)
+
+    def _check_fresh(self, component: str) -> None:
+        """An index built from another corpus would silently return the wrong documents."""
+        if self._built.get(component, self._fp) != self._fp:
+            raise RuntimeError(f"the '{component}' index in {self.index_dir} was built from a different "
+                               f"corpus: run `dra index` again")
+
+    def validate(self) -> None:
+        """Fail at start-up, not in the middle of a run."""
+        retriever = self.cfg.get("retriever", "hybrid")
+        if retriever in ("bm25", "hybrid"):
+            self._check_fresh("bm25")
+        if retriever in ("dense", "hybrid"):
+            self._check_fresh(dense_dir(self.index_dir, self.cfg).name)
 
     # -- components ---------------------------------------------------------------
     def _bm25_search(self, query: str, n: int) -> list[tuple[int, float]]:
@@ -124,6 +153,7 @@ class Retriever:
         import Stemmer
         with self._lock:
             if self._bm25 is None:
+                self._check_fresh("bm25")
                 self._stem = Stemmer.Stemmer("english")
                 self._bm25 = bm25s.BM25.load(str(self.index_dir / "bm25"), show_progress=False)
         with self._lock:  # PyStemmer objects are not thread-safe
@@ -138,8 +168,13 @@ class Retriever:
         with self._lock:
             if self._emb is None:
                 d = dense_dir(self.index_dir, self.cfg)
+                self._check_fresh(d.name)
                 self._enc = load_encoder(d, self.cfg)
-                self._emb = np.load(d / "emb.npy")
+                emb = np.load(d / "emb.npy")
+                if len(emb) != len(self.corpus):
+                    raise RuntimeError(f"dense index has {len(emb)} rows but the corpus has "
+                                       f"{len(self.corpus)} documents: run `dra index` again")
+                self._emb = emb
             q = self._enc.encode_queries([query])[0]
         sims = self._emb @ q
         n = min(n, len(sims))
@@ -165,7 +200,8 @@ class Retriever:
         with self._lock:
             if self._ce is None:
                 from sentence_transformers import CrossEncoder
-                self._ce = CrossEncoder(self.cfg["reranker_model"], max_length=512, device="cpu")
+                self._ce = CrossEncoder(self.cfg["reranker_model"], max_length=512,
+                                        device=resolve_device(self.cfg.get("device", "auto")))
             scores = self._ce.predict(pairs, show_progress_bar=False)
         return sorted(((i, float(s)) for (i, _), s in zip(cands, scores)), key=lambda x: -x[1])
 

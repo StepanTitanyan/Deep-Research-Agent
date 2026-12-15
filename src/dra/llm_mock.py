@@ -65,6 +65,8 @@ def mock_chat(req: dict, tag: str) -> LLMResponse:
         ans, cits = _guess(_question(msgs) or user.split("\n")[0], sents)
         return _resp(json.dumps({"answer": ans, "justification": " ".join(t for s, t in sents if s in cits),
                                  "citations": cits}), prompt=prompt)
+    if tag == "closed_book":
+        return _resp(json.dumps({"answer": "unknown", "justification": ""}), prompt=prompt)
     if tag == "verify_decompose":
         ans = re.search(r"^Answer:\s*(.*)$", user, re.M).group(1)
         just = re.search(r"^Justification:\s*(.*)$", user, re.M).group(1)

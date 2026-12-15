@@ -73,4 +73,4 @@ def test_runner_and_analysis(mini_cfg, tmp_path):
     s = {r["exp"]: r for r in info["summary"]}
     assert s["agentic_verify"]["n_runs"] == 2 and s["rag"]["n_questions"] == 8
     assert "main" in info["tables"] and (tmp_path / "analysis" / "results.md").exists()
-    assert json.loads((tmp_path / "analysis" / "summary.json").read_text())["n_errors"] == 0
+    assert json.loads((tmp_path / "analysis" / "summary.json").read_text(encoding="utf-8"))["n_errors"] == 0

@@ -69,3 +69,10 @@ def test_rate_limiter_spacing():
     for _ in range(3):
         rl.wait()
     assert time.monotonic() - t0 >= 0.19
+
+
+def test_translation_table_brackets():
+    """English spellings added in brackets are dropped for the Armenian-only variant; Armenian brackets stay."""
+    from dra.cli import _LATIN_BRACKET
+    assert _LATIN_BRACKET.sub("", "Ո՞վ է Շերլոկ (Sherlock) Հոլմսը") == "Ո՞վ է Շերլոկ Հոլմսը"
+    assert _LATIN_BRACKET.sub("", "Երևան (մայրաքաղաք) և Gyumri") == "Երևան (մայրաքաղաք) և Gyumri"

@@ -12,7 +12,10 @@ A resources server for **nemo-gym 0.7.0** that exposes the project's corpus as t
 
 ## Use
 
-NeMo Gym needs Python ≥ 3.13 and changes between releases; pin `nemo-gym==0.7.0`.
+NeMo Gym needs Python ≥ 3.13.14 and changes between releases; pin `nemo-gym==0.7.0`. It runs on Linux,
+macOS or Windows with WSL2 (not native Windows). Give it its **own virtual environment**: it pins
+`openai` 2.x and `mcp` 1.x, while this project uses newer major versions. Do not install the project's
+`requirements.txt` there; `requirements.txt` in this folder is enough.
 
 ```bash
 # 1. in the project: build data + index, export the tasks
@@ -25,12 +28,16 @@ export DRA_ROOT=/absolute/path/to/project-a      # lets the server import `dra` 
 
 # 3. run (commands as in the Gym 0.7 quickstart; point policy_model at your OpenAI-compatible endpoint
 #    and LOWER num_concurrent_requests: the default 1000 will be rejected by free tiers)
-gym env start  …  resources_servers/hotpot_verified/configs/hotpot_verified.yaml
-gym eval run   …
+# env.yaml in the Gym root:  policy_base_url / policy_api_key / policy_model_name
+gym env start --resources-server hotpot_verified --model-type openai_model
+gym eval run --no-serve --agent hotpot_verified_simple_agent \
+    --input resources_servers/hotpot_verified/data/example.jsonl \
+    --output results/hotpot_verified_rollouts.jsonl --limit 5 --num-repeats 1
 ```
 
-The exact `gym env start` / `gym eval run` flags differ between Gym releases: copy them from the
-quickstart of the version you pinned. The verifier unit tests run without a server:
+These command forms come from the 0.7.0 quickstart and have **not been run for this environment yet**:
+start with `--limit 5`. `data/example.jsonl` holds the 8 offline test questions; use the exported
+`data/eval.jsonl` for real numbers. The verifier unit tests run without a server:
 
 ```bash
 cd nemo_gym_env/hotpot_verified && DRA_ROOT=../.. python -m pytest -q tests/   # in the Gym venv (+ pytest-asyncio)

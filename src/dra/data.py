@@ -8,8 +8,10 @@ so the agent must find 2 gold paragraphs among tens of thousands, not among 10.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import random
+import shutil
 import urllib.request
 from collections import Counter
 from pathlib import Path
@@ -24,15 +26,17 @@ def download(dest: str | Path) -> Path:
         print(f"[download] already present: {dest}")
         return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")  # a half-finished download must not look complete
     try:
         print(f"[download] {HOTPOT_URL}")
-        urllib.request.urlretrieve(HOTPOT_URL, dest)
-        json.load(open(dest))  # sanity check
+        with urllib.request.urlopen(HOTPOT_URL, timeout=30) as r, open(part, "wb") as f:
+            shutil.copyfileobj(r, f)
+        load_hotpot(part)  # sanity check
+        part.replace(dest)
         return dest
     except Exception as e:  # fall back to the Hugging Face mirror
         print(f"[download] CMU mirror failed ({e}); trying Hugging Face {HF_DATASET[0]}")
-        if dest.exists():
-            dest.unlink()
+        part.unlink(missing_ok=True)
     from datasets import load_dataset  # optional dependency
     ds = load_dataset(HF_DATASET[0], HF_DATASET[1], split=HF_DATASET[2])
     rows = []
@@ -44,14 +48,23 @@ def download(dest: str | Path) -> Path:
                                                             ex["supporting_facts"]["sent_id"])],
             "context": [[t, list(s)] for t, s in zip(ex["context"]["title"], ex["context"]["sentences"])],
         })
-    with open(dest, "w") as f:
+    with open(part, "w", encoding="utf-8") as f:
         json.dump(rows, f)
+    part.replace(dest)
     return dest
 
 
 def load_hotpot(path: str | Path) -> list[dict]:
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def fingerprint(rows: list[dict], key: str = "doc_id") -> str:
+    """Short hash of the ids in order. Tells whether an index or a result matches the data on disk."""
+    h = hashlib.sha256()
+    for r in rows:
+        h.update(str(r[key]).encode("utf-8") + b"\n")
+    return h.hexdigest()[:16]
 
 
 def sample_eval(examples: list[dict], n: int, seed: int) -> list[dict]:
@@ -100,13 +113,13 @@ def build_corpus(examples: list[dict], eval_rows: list[dict], corpus_questions) 
 
 def write_jsonl(rows, path: str | Path) -> None:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
 
 def read_jsonl(path: str | Path) -> list[dict]:
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
 
 

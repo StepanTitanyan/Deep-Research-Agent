@@ -6,9 +6,15 @@ Definitions (also in the report):
 * answered          the system did not abstain and gave a non-empty answer
 * hallucination     answered AND not correct   (rate over all questions; abstaining is not hallucinating)
 * citation precision (sentence)  |cited ∩ gold supporting sentences| / |cited|, over answered questions with ≥1 citation
+                    "cited" is the verifier's evidence for verified systems and the agent's own ids otherwise;
+                    `agent_cit_prec` uses the agent's own ids for every system, so it compares like with like
 * citation precision (doc)       share of cited sentences that come from a gold paragraph
 * citation recall (sentence)     |cited ∩ gold supporting sentences| / |gold supporting sentences|
 * gold-doc recall               share of the 2 gold paragraphs that ever appeared in the agent's search results
+* invented citations            share of the agent's cited ids that it was never shown (agent_cit_unseen)
+* unsupported claims            share of the verifier's claims not judged SUPPORTED, over every verified answer
+                                (including withheld ones; over answered ones only it would be zero by construction)
+* verifier error                the verifier's replies could not be read (its verdict is then not used)
 """
 from __future__ import annotations
 
@@ -37,8 +43,12 @@ def score_record(rec: dict) -> dict:
     seen = set(rec.get("seen_sentences") or [])
     retrieved = set(rec.get("retrieved_docs") or []) | set(rec.get("opened_docs") or [])
     n_hit = len([c for c in cited if c in gold_sf])
+    own = rec.get("agent_citations") or []
     ver = rec.get("verification") or {}
     cost = rec.get("cost") or {}
+    scored = rec.get("scored_answer", pre) or ""  # differs from `pre` after a revision round
+    judged = [c for c in ver.get("claims", []) if not c.get("parse_error")]
+    score = ver.get("score")
     out = {
         "id": rec["id"], "run": rec.get("run", 0), "type": rec.get("type"),
         "correct": float(correct), "answered": float(answered), "abstained": float(bool(rec.get("abstained"))),
@@ -46,15 +56,20 @@ def score_record(rec: dict) -> dict:
         "em": answer_exact_match(pred, gold) if answered else 0.0,
         "f1": answer_f1_score(pred, gold)[0] if answered else 0.0,
         "pre_correct": float(is_correct(pre, gold)),
+        "scored_correct": float(is_correct(scored, gold)),
+        "unsupported_claims": (sum(c.get("label") != "SUPPORTED" for c in judged) / len(judged))
+                              if judged else np.nan,
+        "verifier_error": float(ver.get("verdict") == "error") if ver else np.nan,
         "n_citations": len(cited),
         "cit_prec_sent": (n_hit / len(cited)) if (cited and answered) else np.nan,
         "cit_prec_doc": (sum(c.rsplit("#", 1)[0] in gold_titles for c in cited) / len(cited)) if (cited and answered) else np.nan,
         "cit_recall_sent": (n_hit / len(gold_sf)) if (gold_sf and answered) else np.nan,
+        "agent_cit_prec": (sum(c in gold_sf for c in own) / len(own)) if (own and answered) else np.nan,
         "agent_cit_unseen": (sum(c not in seen for c in rec.get("agent_citations") or []) /
                              max(1, len(rec.get("agent_citations") or []))) if rec.get("agent_citations") else np.nan,
         "gold_doc_recall": (len(gold_titles & retrieved) / len(gold_titles)) if gold_titles else np.nan,
         "all_gold_retrieved": float(bool(gold_titles) and gold_titles <= retrieved),
-        "ver_score": ver.get("score", np.nan) if ver else np.nan,
+        "ver_score": np.nan if score is None else score,
         "ver_verdict": ver.get("verdict") if ver else None,
         "stop_reason": rec.get("stop_reason"),
         "revised": float(bool(rec.get("revised"))),
@@ -66,6 +81,8 @@ def score_record(rec: dict) -> dict:
         "agent_tool_calls": rec.get("tool_calls_used", 0), "format_errors": rec.get("format_errors", 0),
         "tool_errors": rec.get("tool_errors", 0), "error": rec.get("error"),
     }
+    if rec.get("system") == "closed_book":  # no retrieval, so these cannot be measured
+        out.update(cit_recall_sent=np.nan, gold_doc_recall=np.nan, all_gold_retrieved=np.nan)
     out["error_category"] = error_category(rec, out)
     return out
 
@@ -77,9 +94,11 @@ def error_category(rec: dict, s: dict) -> str:
     if s["correct"]:
         return "correct"
     if s["abstained"]:
-        return "abstained_correct_pre" if s["pre_correct"] else "abstained_wrong_pre"
-    if rec.get("stop_reason") == "no_final_answer" or not (rec.get("answer") or "").strip():
+        return "abstained_correct_pre" if s["scored_correct"] else "abstained_wrong_pre"
+    if not (rec.get("answer") or "").strip():  # a plain-text reply with an answer is judged by that answer
         return "no_answer_format"
+    if rec.get("system") == "closed_book":  # nothing is retrieved, so retrieval cannot be blamed
+        return "near_miss_format" if s["f1"] >= 0.5 else "reasoning_error"
     if s["gold_doc_recall"] == 0:
         return "retrieval_miss"          # never saw any gold paragraph
     if s["gold_doc_recall"] < 1:
