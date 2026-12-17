@@ -23,6 +23,7 @@ What the brief asks for, and where it is in the code:
 | Stretch: calibration, Pareto curve, verifier-based rejection, cross-lingual (Armenian) | `dra analyze` figures + `crossling_hy` |
 | Engineering rules: config/env, disk cache, pinned versions, throttle/backoff, cost reporting | `configs/`, `.env`, `src/dra/llm.py`, `requirements.txt` |
 | Tables, figures and report text from the results | `dra analyze`, then `dra report` |
+| Final report (PDF) | `report/Group3_Final_Report.pdf` |
 
 > **Status.** The experiments were run on 14–15 December 2026 with `nvidia/nemotron-3.5-lightning-30b-a3b`
 > (agent and default verifier) and `nvidia/nemotron-3-ultra-550b-a55b` (larger judge), on 200 HotpotQA
