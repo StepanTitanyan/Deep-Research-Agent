@@ -5,7 +5,7 @@ reading and re-searching through **MCP tools**, then **verifies** its answer: it
 atomic claims, checks each claim against independently retrieved evidence
 (SUPPORTED / REFUTED / NOT_ENOUGH_INFO) and returns per-claim sentence citations.
 
-Everything in the brief is implemented:
+What the brief asks for, and where it is in the code:
 
 | Brief requirement | Where |
 |---|---|
@@ -17,15 +17,26 @@ Everything in the brief is implemented:
 | Ablations: retriever, reranker, budget sweep, verifier on/off | groups `retriever`, `budget`, `verifier` |
 | ≥ 200 questions with gold answers | 200 HotpotQA dev questions (seeded, stratified) |
 | Accuracy, citation precision, hallucination rate, cost / question | `src/dra/eval/metrics.py`, `analyze.py` |
-| 95 % bootstrap CIs, ≥ 3 runs, paired tests | `src/dra/eval/metrics.py` |
+| 95 % bootstrap CIs, paired tests, repeated runs (3 for the main systems, 2 with the verifier, 1 per ablation) | `src/dra/eval/metrics.py` |
 | QA interface | `dra ask "…"` (CLI) and `dra ui` (Gradio) |
-| Custom NeMo Gym environment | `nemo_gym_env/hotpot_verified/` (tested against nemo-gym 0.7.0) |
+| Custom NeMo Gym environment (suggested in the brief) | `nemo_gym_env/hotpot_verified/`: written for nemo-gym 0.7.0 but **not run against NeMo Gym**; no reported result depends on it |
 | Stretch: calibration, Pareto curve, verifier-based rejection, cross-lingual (Armenian) | `dra analyze` figures + `crossling_hy` |
 | Engineering rules: config/env, disk cache, pinned versions, throttle/backoff, cost reporting | `configs/`, `.env`, `src/dra/llm.py`, `requirements.txt` |
-| Report | `report/report_template.md` → `dra report` → `report/report.md` |
+| Tables, figures and report text from the results | `dra analyze`, then `dra report` |
 
-> **Status.** The code is tested offline (unit tests and an end-to-end smoke run with a mock model).
-> The real experiments need **your** API key; the report tables fill in when you run the steps below.
+> **Status.** The experiments were run on 14–15 December 2026 with `nvidia/nemotron-3.5-lightning-30b-a3b`
+> (agent and default verifier) and `nvidia/nemotron-3-ultra-550b-a55b` (larger judge), on 200 HotpotQA
+> questions. The raw outputs are not stored in git (`results/` is ignored); the steps below recreate them
+> with your own API key, and the code is also tested offline (unit tests and an end-to-end run with a mock model).
+
+Main result (200 questions, mean over runs; right / wrong / withheld, %):
+
+| System | Right | Wrong | Withheld |
+|---|---|---|---|
+| Closed book | 27.7 | 72.3 | 0 |
+| Single-shot RAG | 56.7 | 43.3 | 0 |
+| Agentic search | 67.3 | 32.2 | 0 |
+| Agentic search + verifier | 45.8 | 17.0 | 36.8 |
 
 ---
 
@@ -42,7 +53,7 @@ Everything in the brief is implemented:
 ## 1. Install
 
 ```bash
-git clone <your-repo> project-a && cd project-a        # or unzip the archive
+git clone https://github.com/StepanTitanyan/Deep-Research-Agent && cd Deep-Research-Agent
 python -m venv .venv && source .venv/bin/activate       # Windows PowerShell: .venv\Scripts\Activate.ps1
 # Windows with an NVIDIA GPU: install a CUDA build of torch first (command from pytorch.org)
 pip install -r requirements.txt
@@ -162,7 +173,8 @@ tool call (`events`), the claims and evidence, and the automatic `error_category
 
 `nemo_gym_env/hotpot_verified/` is a resources server for nemo-gym 0.7.0 with `search`/`open_document`
 tool endpoints and a `verify()` that scores strict answer match plus citation precision/recall
-(optional citation-weighted reward for RL). See `nemo_gym_env/README.md`. It needs its own environment
+(optional citation-weighted reward for RL). It has **not been run against NeMo Gym yet**: the commands
+in `nemo_gym_env/README.md` come from the 0.7.0 quickstart and may need small fixes. It needs its own environment
 (Python ≥ 3.13.14, older `openai`/`mcp` than this project) and Linux, macOS or WSL2.
 
 ---
@@ -200,7 +212,7 @@ src/dra/mcp_server.py       MCP tools                                src/dra/too
 src/dra/agents/             rag.py, agentic.py, verifier.py, common.py
 src/dra/pipeline.py         one question end-to-end                  src/dra/prompts.py        every prompt
 src/dra/eval/               runner, metrics, analyze, estimate       src/dra/report.py         report filler
-src/dra/ui/app.py           Gradio demo                              nemo_gym_env/             NeMo Gym environment
+src/dra/ui/                 Gradio demo (app, session, views)        nemo_gym_env/             NeMo Gym environment
 tests/                      unit + end-to-end tests (mock LLM)       scripts/smoke_test.sh     offline full run
 ```
 
